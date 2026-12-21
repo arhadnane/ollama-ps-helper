@@ -27,7 +27,7 @@
 For example:
 
 ```powershell
-ollama pull ps-helper-1.5b-q8
+ollama pull a-adnane/ps-helper-1.5b-q8
 ```
 
 The model name must match the name installed in Ollama. `ps-helper-1.5b-q8` is psq's default and may be replaced with `-Model`.
