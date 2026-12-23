@@ -12,16 +12,16 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$profilePath =$PROFILE.CurrentUserCurrentHost
-$helperRoot  =$PSScriptRoot
-$helperPath  = Join-Path$helperRoot "psq.ps1"
+$profilePath = $PROFILE.CurrentUserCurrentHost
+$helperRoot  = $PSScriptRoot
+$helperPath  = Join-Path $helperRoot "psq.ps1"
 
 if (-not (Test-Path -LiteralPath $helperPath -PathType Leaf)) {
     throw "Could not find psq.ps1 in '$helperRoot'."
 }
 
-$profileDirectory = Split-Path -Parent$profilePath
-if (-not [string]::IsNullOrEmpty($profileDirectory) -and -not (Test-Path -LiteralPath$profileDirectory)) {
+$profileDirectory = Split-Path -Parent $profilePath
+if (-not [string]::IsNullOrEmpty($profileDirectory) -and -not (Test-Path -LiteralPath $profileDirectory)) {
     New-Item -ItemType Directory -Path $profileDirectory -Force | Out-Null
 }
 
@@ -88,4 +88,14 @@ if ($existingProfile -match [regex]::Escape($startMarker)) {
     }
 
     [System.IO.File]::WriteAllText($profilePath, $updatedProfile, $utf8NoBom)
-    Write-Host "Updated 'psq' in '$profilePath'. Restart PowerShell or run '. `"$profilePath`"' to load it." exit }  [System.IO.File]::AppendAllText( $profilePath, [Environment]::NewLine + $block + [Environment]::NewLine, $utf8NoBom )  Write-Host "Added 'psq' to '$profilePath'. Restart PowerShell or run '. `"$profilePath`"' to load it."
+    Write-Host "Updated 'psq' in '$profilePath'. Restart PowerShell or run '. `"$profilePath`"' to load it."
+    exit
+}
+
+[System.IO.File]::AppendAllText(
+    $profilePath,
+    [Environment]::NewLine + $block + [Environment]::NewLine,
+    $utf8NoBom
+)
+
+Write-Host "Added 'psq' to '$profilePath'. Restart PowerShell or run '. `"$profilePath`"' to load it."
