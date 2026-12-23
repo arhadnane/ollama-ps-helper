@@ -1,40 +1,50 @@
 <#
 .SYNOPSIS
-Adds or updates the "psq" function in the current user's PowerShell profile.
-
-.DESCRIPTION
-Safely creates the parent directory and profile file if needed, then appends
-the psq wrapper block. Use -Force to replace an existing installed block.
+Adds a psq function to the current user's PowerShell profile.
 #>
 [CmdletBinding()]
 param(
-    [switch]$Force
+    [switch]$Force,
+    [string]$ProfilePath
 )
 
 $ErrorActionPreference = "Stop"
-$profilePath = $PROFILE.CurrentUserCurrentHost
-$helperRoot  = $PSScriptRoot
-$helperPath  = Join-Path $helperRoot "psq.ps1"
+if ([string]::IsNullOrWhiteSpace($ProfilePath)) { $ProfilePath = $PROFILE.CurrentUserCurrentHost }
+$helperRoot = $PSScriptRoot
+$helperPath = Join-Path $helperRoot "psq.ps1"
+if (-not (Test-Path -LiteralPath $helperPath -PathType Leaf)) { throw "Could not find psq.ps1 in '$helperRoot'." }
 
-if (-not (Test-Path -LiteralPath $helperPath -PathType Leaf)) {
-    throw "Could not find psq.ps1 in '$helperRoot'."
-}
-
-$profileDirectory = Split-Path -Parent $profilePath
+$profileDirectory = Split-Path -Parent $ProfilePath
 if (-not [string]::IsNullOrEmpty($profileDirectory) -and -not (Test-Path -LiteralPath $profileDirectory)) {
     New-Item -ItemType Directory -Path $profileDirectory -Force | Out-Null
 }
+if (-not (Test-Path -LiteralPath $ProfilePath -PathType Leaf)) { New-Item -ItemType File -Path $ProfilePath -Force | Out-Null }
 
-if (-not (Test-Path -LiteralPath $profilePath -PathType Leaf)) {
-    New-Item -ItemType File -Path $profilePath -Force | Out-Null
+$marker = "# psq helper: psq alias"
+$endMarker = "# end psq helper"
+$existingProfile = [System.IO.File]::ReadAllText($ProfilePath)
+$markerIndex = $existingProfile.IndexOf($marker, [System.StringComparison]::Ordinal)
+if ($markerIndex -ge 0 -and -not $Force) {
+    Write-Host "The 'psq' function is already installed in '$ProfilePath'. Use -Force to replace it."
+    exit
 }
 
-$startMarker = "# psq helper: psq alias"
-$endMarker   = "# end psq helper"
-$rootLiteral = "'" + $helperRoot.Replace("'", "''") + "'"
+if ($markerIndex -ge 0) {
+    $endIndex = $existingProfile.IndexOf($endMarker, $markerIndex, [System.StringComparison]::Ordinal)
+    if ($endIndex -ge 0) {
+        $endIndex += $endMarker.Length
+        while ($endIndex -lt $existingProfile.Length -and $existingProfile[$endIndex] -in "`r", "`n") { $endIndex++ }
+        $existingProfile = $existingProfile.Substring(0, $markerIndex) + $existingProfile.Substring($endIndex)
+    }
+    else {
+        $existingProfile = $existingProfile.Substring(0, $markerIndex)
+    }
+}
 
+$rootLiteral = "'" + $helperRoot.Replace("'", "''") + "'"
 $block = @"
-$startMarker
+
+$marker
 `$psqHelperRoot = $rootLiteral
 function psq {
     [CmdletBinding()]
@@ -51,51 +61,23 @@ function psq {
         [switch]`$Execute
     )
 
-    & (Join-Path `$psqHelperRoot "psq.ps1") `
-        -Prompt `$Prompt `
-        -Model `$Model `
-        -System `$System `
-        -Endpoint `$Endpoint `
-        -Save:`$Save `
-        -Temperature `$Temperature `
-        -Command:`$Command `
-        -Execute:`$Execute
+    `$params = @{
+        Prompt = `$Prompt
+        Model = `$Model
+        System = `$System
+        Endpoint = `$Endpoint
+        Save = `$Save
+        Temperature = `$Temperature
+        Command = `$Command
+        Execute = `$Execute
+    }
+    & (Join-Path `$psqHelperRoot "psq.ps1") @params
 }
 $endMarker
 "@
 
-$utf8NoBom       = New-Object System.Text.UTF8Encoding($false)
-$existingProfile = [System.IO.File]::ReadAllText($profilePath)
-
-if ($existingProfile -match [regex]::Escape($startMarker)) {
-    if (-not $Force) {
-        Write-Host "The 'psq' function is already installed in '$profilePath'. Use -Force to update it."
-        exit
-    }
-
-    $patternWithEnd = "(?s)\r?\n?$([regex]::Escape($startMarker)).*?$([regex]::Escape($endMarker))\r?\n?"
-    if ($existingProfile -match $patternWithEnd) {
-        $updatedProfile = [regex]::Replace($existingProfile, $patternWithEnd, [Environment]::NewLine + $block + [Environment]::NewLine)
-    }
-    else {
-        $patternLegacy = "(?s)\r?\n?$([regex]::Escape($startMarker)).*?function\s+psq\s*\{.*?\n\}\r?\n?"
-        if ($existingProfile -match $patternLegacy) {
-            $updatedProfile = [regex]::Replace($existingProfile, $patternLegacy, [Environment]::NewLine + $block + [Environment]::NewLine)
-        }
-        else {
-            throw "Found '$startMarker' in '$profilePath', but could not safely locate the end of the existing block. Please remove it manually and re-run."
-        }
-    }
-
-    [System.IO.File]::WriteAllText($profilePath, $updatedProfile, $utf8NoBom)
-    Write-Host "Updated 'psq' in '$profilePath'. Restart PowerShell or run '. `"$profilePath`"' to load it."
-    exit
-}
-
-[System.IO.File]::AppendAllText(
-    $profilePath,
-    [Environment]::NewLine + $block + [Environment]::NewLine,
-    $utf8NoBom
-)
-
-Write-Host "Added 'psq' to '$profilePath'. Restart PowerShell or run '. `"$profilePath`"' to load it."
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$separator = ""
+if ($existingProfile.Length -gt 0 -and -not $existingProfile.EndsWith("`n")) { $separator = [Environment]::NewLine }
+[System.IO.File]::WriteAllText($ProfilePath, $existingProfile.TrimEnd() + $separator + $block.TrimStart() + [Environment]::NewLine, $utf8)
+Write-Host "Added 'psq' to '$ProfilePath'. Restart PowerShell or dot-source the profile to load it."

@@ -1,40 +1,33 @@
 # psq
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![PowerShell](https://img.shields.io/badge/PowerShell-5.1%2B-blue.svg)](#prerequisites)
-[![Ollama](https://img.shields.io/badge/Ollama-local-orange.svg)](https://ollama.com/)
+[![License: MIT](https://camo.githubusercontent.com/e2ec9f9b84cbfa4a84d3c943ea5dcaf295c8cee0c665120898bd30ca552b1e39/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f4c6963656e73652d4d49542d79656c6c6f772e737667)](https://github.com/arhadnane/ollama-ps-helper/blob/main/LICENSE) [![PowerShell](https://camo.githubusercontent.com/71f58dde1d6bbf468c89b0c7f04a727c1f683c019e4097082a3d7c1dbdd5b908/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f506f7765725368656c6c2d352e312532422d626c75652e737667)](https://github.com/arhadnane/ollama-ps-helper/tree/main#prerequisites) [![Ollama](https://camo.githubusercontent.com/9e664fa8ca470cdf66fa57e724e63faedaaff8292e43029ba66cd18f695493bf/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f4f6c6c616d612d6c6f63616c2d6f72616e67652e737667)](https://ollama.com/)
 
-# psq (`ollama-ps-helper`)
+**psq v0.2.0** is a local Windows PowerShell assistant aligned with the fine-tuned Ollama model
+`a-adnane/ps-helper-1.5b-q8` (v2.4). The v2.4 benchmark reported 48/51 unseen FR/EN cases and 0 critical failures.
 
-`psq` is a local Windows PowerShell AI assistant powered by Ollama and aligned with **`a-adnane/ps-helper-1.5b-q8` (v2.4)**. It converts natural-language prompts (EN/FR) into strict, context-aware PowerShell commands while keeping command generation separate from execution.
+## Model Links
+
+- Ollama Hub: https://ollama.com/a-adnane/ps-helper-1.5b-q8
+- Hugging Face: https://huggingface.co/aa-adnane/ps-helper-1.5b-q8
 
 ## Features
 
-- Works in **Windows PowerShell 5.1+** and **PowerShell 7+**
-- Native **v2.4 JSON mode** for `ps-helper-1.5b-q8`:
-  - Automatic `[CTX: ps=..., admin=..., cwd=...]` context injection
-  - No `SYSTEM` prompt injected by default
-  - Strict JSON parsing (`command`, `explanation`, `risk`, `requires_admin`, `ps_version`)
-- **Deterministic RegEx + `-WhatIf` safety net** independent of the model's reported `risk` tag
-- Opt-in execution (`-Execute`) with `[Y/n]` confirmation for `SAFE` commands and explicit uppercase `YES` confirmation for `DESTRUCTIVE` commands
-- Executes validated commands via `[ScriptBlock]::Create(...)`
-- Automatic **text fallback mode** when using another `-Model` or an explicit `-System` prompt
-- UTF-8 (no BOM) REST API requests to local Ollama and optional logging to `psq-history.log` (`-Save`)
-- Profile installer (`install-profile-alias.ps1`) with `-Force` update support
-
-## Model Performance (`ps-helper-1.5b-q8` v2.4)
-
-Evaluated on an unseen **51-prompt bilingual (FR/EN) benchmark**:
-
-- **Score:** **48/51** (`14/15` read-only, `13/13` modifying, `5/5` complex paths, `4/4` traps, `4/4` typos)
-- **Critical failures:** **0**
+- Windows PowerShell 5.1+ and PowerShell 7+ compatible.
+- Native v2.4 JSON mode for the `ps-helper` model family.
+- Context headers formatted as `[CTX: ps=<major.minor>, admin=<true|false>, cwd=<path>]`.
+- Independent regex and `-WhatIf` safety checks.
+- Opt-in execution with confirmation.
+- UTF-8/no-BOM request and history encoding.
+- Text fallback mode for other models or explicit system prompts.
+- Optional `psq` profile function.
 
 ## Prerequisites
 
 - Windows 10 or Windows 11
 - Windows PowerShell 5.1 or PowerShell 7+
-- Ollama installed and running locally
-- Pull the default model:
+- Ollama running locally
+
+Pull the aligned model:
 
 ```powershell
 ollama pull a-adnane/ps-helper-1.5b-q8
@@ -42,95 +35,83 @@ ollama pull a-adnane/ps-helper-1.5b-q8
 
 ## Quick Start
 
-From the repository directory:
-
 ```powershell
-# Safe query (English) — strict JSON mode with automatic [CTX: ...]
-.\psq.ps1 "Show the network adapters and their status"
-
-# Safe query with execution prompt (French)
-.\psq.ps1 "Quel est le fuseau horaire de ce PC ?" -Execute
-
-# Destructive query — flags red alert if -WhatIf is missing
-.\psq.ps1 "Disable the Ethernet network adapter"
+.\psq.ps1 -Prompt "Explain PowerShell hashtables"
+.\psq.ps1 -Prompt "List processes using the most CPU" -Command
+.\psq.ps1 -Prompt "List temporary backup files" -Command -Execute
+.\psq.ps1 "Summarize this" -Model "qwen3" -System "Answer briefly."
 ```
 
-## Usage Examples
+`-Execute` implies `-Command`. SAFE commands prompt `[Y/n]` and accept Enter, `y`, `yes`, `o`, or `O`. DESTRUCTIVE commands require the exact uppercase response `YES`.
 
-### Generic text fallback with another model
-```powershell
-.\psq.ps1 "Summarize quantum tunneling" -Model "qwen2.5:1.5b"
-```
+## Native JSON and fallback modes
 
-### Custom system prompt (switches to text mode)
-```powershell
-.\psq.ps1 "List three options" -System "Answer briefly using numbered bullets."
-```
+Native JSON mode activates when `-Model` contains `ps-helper` (case-insensitive) and `-System` is empty. psq adds no `system` field, and prepends a context header unless the prompt already starts with `[CTX:`. The expected JSON keys are `command`, `explanation`, `risk`, `requires_admin`, and `ps_version`.
 
-### Command extraction with another model
-```powershell
-.\psq.ps1 "List processes using the most CPU" -Model "qwen2.5-coder:1.5b" -Command
-```
+Fallback text mode activates for another model or an explicit `-System`. An explicit system prompt is sent; `-Command` with no system prompt adds a concise command-only system prompt. Markdown PowerShell fences are stripped in command mode.
 
-### Save output to `psq-history.log`
-```powershell
-.\psq.ps1 "List PowerShell 7 processes" -Save
-```
+If native JSON cannot be parsed, psq emits a warning and prints the raw response.
 
-### Custom endpoint and temperature
-```powershell
-.\psq.ps1 "Show free disk space" -Endpoint "http://localhost:11434/api/generate" -Temperature 0.1
-```
+## Safety net
 
-## Profile Installation
+The safety net is independent of the model's risk label. It detects modifying/destructive commands including remove, stop, restart, clear, disable, rename, move, uninstall/reset/unregister/set operations (except `Set-Location`), volume formatting, archive compression, process/start-expression operations, registry operations, and common destructive shell commands.
 
-Run the optional installer from the repository directory:
+A dangerous command without effective `-WhatIf` is forced to `DESTRUCTIVE`, marked `MissingWhatIf`, and shown with a red `[ALERT]`. `-WhatIf:$false` does not satisfy the check.
+
+These checks reduce accidental execution but are not a security boundary. Review every generated command.
+
+## Profile installer
 
 ```powershell
 .\install-profile-alias.ps1
-
-# To overwrite an existing psq profile block
 .\install-profile-alias.ps1 -Force
 ```
 
-Reload your profile:
+`-Force` replaces an existing `# psq helper: psq alias` block (including legacy blocks without `# end psq helper`). Without `-Force`, an existing block is left unchanged.
+
+Restart PowerShell or dot-source the profile:
 
 ```powershell
-. $PROFILE
+psq "Explain pipeline objects"
+psq "List files" -Command
 ```
 
-Then call `psq` from anywhere:
-
-```powershell
-psq "Show the 10 largest files in the current directory"
-psq "List running services" -Execute
-psq "Find .bak files in D:\temp" -Save
-```
+The generated function uses hashtable splatting and defaults to the aligned model at temperature `0.1`.
 
 ## Parameters
 
 | Parameter | Position | Default | Description |
-|---|---|---|---|
-| `Prompt` | 0 (required) | — | Prompt sent to the model. |
-| `Model` | 1 | `a-adnane/ps-helper-1.5b-q8` | Ollama model name. Models matching `ps-helper` use strict JSON mode when `-System` is empty. |
-| `System` | n/a | `""` | Optional system prompt override (forces text fallback mode). |
+| --- | ---: | --- | --- |
+| `Prompt` | 0 | required | Prompt sent to Ollama. |
+| `Model` | 1 | `a-adnane/ps-helper-1.5b-q8` | Ollama model name. |
+| `System` | n/a | `""` | Optional fallback system prompt. |
 | `Endpoint` | n/a | `http://localhost:11434/api/generate` | Ollama generate API endpoint. |
-| `Save` | n/a | off | Appends timestamped UTF-8 output to `psq-history.log` in the current directory. |
-| `Temperature` | n/a | `0.1` | Value passed to `options.temperature`. |
-| `Command` | n/a | off | Requests command-only extraction in non-`ps-helper` fallback mode. |
-| `Execute` | n/a | off | Prompts for confirmation and executes the generated command (`[Y/n]` for `SAFE`, uppercase `YES` for `DESTRUCTIVE`). |
+| `Save` | n/a | off | Append timestamped UTF-8/no-BOM output to `psq-history.log` in the current directory. |
+| `Temperature` | n/a | `0.1` | Ollama sampling temperature. |
+| `Command` | n/a | off | Request and process a PowerShell command. |
+| `Execute` | n/a | off | Implies `-Command` and enables opt-in execution. |
 
-## Safety
+## Pester tests
 
-- Command generation is **never** executed automatically. `-Execute` is always opt-in.
-- The local RegEx safety net inspects generated commands for modifying/destructive cmdlets (`Remove-`, `Stop-`, `Restart-`, `Clear-`, `Disable-`, `Rename-`, `Move-`, `Uninstall-`, `Reset-`, `Unregister-`, `Set-`, `Format-Volume`, `Invoke-Expression`, `reg add/delete`, etc.).
-- If a modifying/destructive command is missing `-WhatIf`, `psq` forces the risk level to **`DESTRUCTIVE`**, displays a red alert, and requires typing **`YES`** in uppercase to run.
-- Always review generated commands before approving execution.
+Pester 3.4 or 5.x can run the suite:
+
+```powershell
+Import-Module Pester
+Invoke-Pester -Script .\tests\psq.Tests.ps1
+```
+
+For Pester 5, script-based discovery is also supported:
+
+```powershell
+Invoke-Pester -Path .\tests
+```
+
+The suite mocks HTTP and console input and does not require Ollama or execute external commands.
 
 ## Privacy
 
-Queries are sent only to the configured Ollama endpoint (localhost by default). No external API or cloud service is called by this project.
+Queries go only to the configured Ollama endpoint (normally local). No external API or cloud service is called by the project.
 
 ## License
 
-Code in this repository is released under the **MIT License** (see `LICENSE`). The `a-adnane/ps-helper-1.5b-q8` model weights are distributed separately under the **Apache 2.0 License**.
+Released under the MIT License. See [LICENSE](LICENSE).

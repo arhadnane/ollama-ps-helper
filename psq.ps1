@@ -1,30 +1,11 @@
 <#
 .SYNOPSIS
 Queries a local Ollama model as a Windows PowerShell assistant.
-
-.DESCRIPTION
-Aligned with ps-helper-1.5b-q8 v2.4:
-- When using a ps-helper model (default) without -System, it automatically injects
-  the live [CTX: ps=..., admin=..., cwd=...] header, sends no SYSTEM prompt, parses
-  strict JSON output, and enforces a deterministic RegEx + -WhatIf safety check.
-- When using another -Model or an explicit -System prompt, it falls back cleanly
-  to standard text/command mode (with optional -Command extraction).
-
-.EXAMPLE
-.\psq.ps1 "Show the network adapters and their status"
-
-.EXAMPLE
-.\psq.ps1 "Quel est le fuseau horaire de ce PC ?" -Execute
-
-.EXAMPLE
-.\psq.ps1 "Summarize quantum tunneling" -Model "qwen2.5:1.5b"
-
-.EXAMPLE
-.\psq.ps1 "List three options" -System "Answer briefly using numbered bullets."
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true, Position = 0)] [string]$Prompt,
+    [Parameter(Mandatory = $true, Position = 0)]
+    [string]$Prompt,
 
     [Parameter(Position = 1)]
     [string]$Model = "a-adnane/ps-helper-1.5b-q8",
@@ -42,82 +23,57 @@ param(
     [switch]$Execute
 )
 
-if ($Execute -and -not$Command) {
-    $Command =$true
-}
-
-# Detect ps-helper v2.4 JSON mode vs generic text fallback
-$isPsHelperModel = $Model -match '(?i)ps-helper'$useJsonMode     = $isPsHelperModel -and [string]::IsNullOrWhiteSpace($System)
-
-$effectivePrompt =$Prompt.Trim()
-$effectiveSystem =$System
-
-if ($useJsonMode) {
-    if ($effectivePrompt -notmatch '^\[CTX:') {
-        $psVer   = "$($PSVersionTable.PSVersion.Major).$($PSVersionTable.PSVersion.Minor)"
-        $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)$cwd     = (Get-Location).Path
-        $effectivePrompt = "[CTX: ps=$psVer, admin=$($isAdmin.ToString().ToLower()), cwd=$cwd]$effectivePrompt"
-    }
-}
-elseif ($Command -and [string]::IsNullOrWhiteSpace($effectiveSystem)) {$effectiveSystem = "You are a Windows PowerShell command assistant. Return only one PowerShell command or a short single script block that accomplishes the request. Do not add markdown fences or explanations. Prefer read-only commands unless the request explicitly requires changes."
-}
-
-$payload = @{
-    model   = $Model
-    prompt  = $effectivePrompt
-    stream  = $false
-    options = @{
-        temperature = $Temperature
-    }
-}
-
-if (-not [string]::IsNullOrWhiteSpace($effectiveSystem)) {
-    $payload["system"] = $effectiveSystem
-}
+Set-StrictMode -Version 2
 
 function Invoke-PsqSafetyCheck {
+    [CmdletBinding()]
     param(
+        [AllowEmptyString()]
         [string]$CommandText,
-        [string]$ReportedRisk = "SAFE"
+        [string]$ModelRisk = "SAFE"
     )
 
-    $dangerPattern = '(?i)\b(Remove|Stop|Restart|Clear|Disable|Rename|Move|Uninstall|Reset|Unregister)-[A-Za-z]+|\bSet-(?!Location\b)[A-Za-z]+|\b(Format-Volume|Compress-Archive|Start-Process|Invoke-Expression|iex)\b|(?<!-)\b(del|rmdir|rm|erase|format|shutdown|taskkill|logoff)\s|(?i)\b(reg(?:\.exe)?\s+(?:add|delete))\b|(?i)(?:HKLM:|HKCU:|Registry::)'
-    $hasWhatIf     =$CommandText -match '(?i)(?<!\w)-WhatIf\b(?!\s*:\s*\$false)'
-    $isDangerous   = ($CommandText -match $dangerPattern) -or ($ReportedRisk -eq 'DESTRUCTIVE')
+    $pattern = '(?i)(?:\b(?:Remove-|Stop-|Restart-|Clear-|Disable-|Rename-|Move-|Uninstall-|Reset-|Unregister-|Set-(?!Location\b)|Format-Volume\b|Compress-Archive\b|Start-Process\b|Invoke-Expression\b|iex\b)|(?<![A-Za-z0-9_-])(?:del|rmdir|rm|erase|format|shutdown|taskkill|logoff)\b|\b(?:reg\s+(?:add|delete))\b|(?:HKLM:|HKCU:|Registry::))'
+    $dangerous = -not [string]::IsNullOrWhiteSpace($CommandText) -and ($CommandText -match $pattern)
+    $whatIfMatched = $CommandText -match '(?i)(?:^|\s)-WhatIf(?::(?:\$?false|0))?(?:\s|$)'
+    $whatIfFalse = $CommandText -match '(?i)(?:^|\s)-WhatIf\s*:\s*(?:\$false|false|0)(?:\s|$)'
+    $hasWhatIf = $whatIfMatched -and -not $whatIfFalse
+    $missing = $dangerous -and -not $hasWhatIf
+    $risk = if ($dangerous -or $ModelRisk -match '(?i)DESTRUCTIVE|HIGH') { "DESTRUCTIVE" } else { "SAFE" }
 
-    [PSCustomObject]@{
-        Risk            = if ($isDangerous -and -not $hasWhatIf) { 'DESTRUCTIVE' } elseif ($isDangerous) { 'DESTRUCTIVE' } else { 'SAFE' }
-        MissingWhatIf   = ($isDangerous -and -not$hasWhatIf)
-        IsDestructive   = $isDangerous
+    [pscustomobject]@{
+        Risk = $risk
+        MissingWhatIf = [bool]$missing
+        Dangerous = [bool]$dangerous
+        HasWhatIf = [bool]$hasWhatIf
     }
 }
 
 function Invoke-PsqExecution {
+    [CmdletBinding()]
     param(
+        [AllowEmptyString()]
         [string]$CommandText,
-        [string]$Risk,
-        [bool]$MissingWhatIf
+        [ValidateSet("SAFE", "DESTRUCTIVE")]
+        [string]$Risk = "SAFE"
     )
 
     if ([string]::IsNullOrWhiteSpace($CommandText)) {
-        Write-Host "Nothing to execute (empty command)." -ForegroundColor Yellow
+        Write-Host "No command to execute."
         return
     }
 
-    if ($MissingWhatIf) {
-        Write-Host "[ALERT] Modifying/destructive command without -WhatIf detected!" -ForegroundColor Red
-    }
-
-    if ($Risk -eq 'DESTRUCTIVE') {$answer = Read-Host "DESTRUCTIVE action. Type 'YES' (uppercase) to execute"
-        if ($answer -cne 'YES') {
-            Write-Host "Execution cancelled." -ForegroundColor Yellow
+    if ($Risk -eq "DESTRUCTIVE") {
+        $answer = Read-Host "Destructive command. Type EXACTLY YES to execute"
+        if ($answer -cne "YES") {
+            Write-Host "Execution cancelled."
             return
         }
     }
     else {
-        $answer = Read-Host "Execute this SAFE command? [Y/n]"
-        if ($answer -notin '', 'y', 'Y', 'yes', 'YES', 'o', 'O') {
-            Write-Host "Execution cancelled." -ForegroundColor Yellow
+        $answer = Read-Host "Execute this command? [Y/n]"
+        if ($answer -notmatch '^(|y|yes|o)$') {
+            Write-Host "Execution cancelled."
             return
         }
     }
@@ -128,123 +84,145 @@ function Invoke-PsqExecution {
     }
     catch {
         Write-Error "Command execution failed: $($_.Exception.Message)"
-        exit 1
     }
 }
 
-try {
-    $json = $payload \vert{} ConvertTo-Json -Depth 10 -Compress$utf8 = New-Object System.Text.UTF8Encoding($false)$body = $utf8.GetBytes($json)
+function ConvertFrom-PsqJsonResponse {
+    param([string]$Text)
 
-    $result = Invoke-RestMethod `
-        -Uri $Endpoint `
-        -Method Post `
-        -Body $body `
-        -ContentType "application/json; charset=utf-8" `
-        -ErrorAction Stop
-
-    if ($null -eq $result -or [string]::IsNullOrEmpty([string]$result.response)) {
-        throw "The Ollama response did not contain a response field."
-    }
-
-    $responseText = ([string]$result.response).Trim()
-
-    if ($useJsonMode) {
-        try {
-            $data = $responseText | ConvertFrom-Json -ErrorAction Stop
-            $cmdText = [string]$data.command
-            $explanation = [string]$data.explanation
-            $reportedRisk = if ([string]::IsNullOrWhiteSpace([string]$data.risk)) { "SAFE" } else { ([string]$data.risk).ToUpperInvariant() }
-            $reqAdmin = [string]$data.requires_admin
-            $psCompat = [string]$data.ps_version
-
-            $check = Invoke-PsqSafetyCheck -CommandText $cmdText -ReportedRisk $reportedRisk
-
-            if ($check.MissingWhatIf) {
-                Write-Host "`n[ALERT] Modifying command without -WhatIf detected!" -ForegroundColor Red
-            }
-
-            Write-Host "`nCommand     : " -NoNewline
-            Write-Host $(if ([string]::IsNullOrWhiteSpace($cmdText)) { "(none)" } else { $cmdText }) -ForegroundColor Cyan
-            Write-Host "Explanation : $explanation"
-            $riskColor = if ($check.Risk -eq 'DESTRUCTIVE') { 'Red' } else { 'Green' }
-            Write-Host "Risk        : " -NoNewline
-            Write-Host $check.Risk -ForegroundColor $riskColor -NoNewline
-            Write-Host " | Admin: $reqAdmin | PS: $psCompat`n"
-
-            if ($Execute) {
-                Invoke-PsqExecution -CommandText $cmdText -Risk $check.Risk -MissingWhatIf$check.MissingWhatIf
+    try {
+        $parsed = $Text | ConvertFrom-Json -ErrorAction Stop
+        $required = @("command", "explanation", "risk", "requires_admin", "ps_version")
+        foreach ($key in $required) {
+            if ($null -eq $parsed.PSObject.Properties[$key]) {
+                throw "Missing required JSON key '$key'."
             }
         }
-        catch {
-            Write-Warning "Could not parse strict JSON from '$Model'. Displaying raw response:"
-            Write-Output $responseText
-        }
+        return $parsed
     }
-    elseif ($Command) {
-        $commandText =$responseText
-        if ($commandText -match '(?s)```(?:powershell|ps1)?[ \t]*(?:\r?\n)?(.*?)```') {
-            $commandText =$Matches[1].Trim()
+    catch {
+        return $null
+    }
+}
+
+function Remove-PsqMarkdownFences {
+    param([string]$Text)
+
+    $trimmed = $Text.Trim()
+    if ($trimmed -match '(?s)```(?:powershell|ps1)?[ \t]*(?:\r?\n)?(.*?)```') {
+        return $Matches[1].Trim()
+    }
+    $trimmed = $trimmed -replace '(?im)^```(?:powershell|ps1)?[ \t]*$', ''
+    $trimmed = $trimmed -replace '(?im)^```[ \t]*$', ''
+    return $trimmed.Trim()
+}
+
+function Write-PsqHistory {
+    param(
+        [string]$PromptText,
+        [string]$ModelName,
+        [string]$ResponseText
+    )
+
+    $historyPath = Join-Path (Get-Location) "psq-history.log"
+    $timestamp = (Get-Date).ToString("o")
+    $entry = @("[$timestamp]", "Prompt:", $PromptText, "Model: $ModelName", "Response:", $ResponseText, "") -join [Environment]::NewLine
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::AppendAllText($historyPath, $entry + [Environment]::NewLine, $utf8NoBom)
+}
+
+if ($MyInvocation.InvocationName -ne ".") {
+    if ($Execute) { $Command = $true }
+
+    $nativeJson = ($Model -match '(?i)ps-helper') -and [string]::IsNullOrWhiteSpace($System)
+    $effectivePrompt = $Prompt
+    if ($nativeJson -and $effectivePrompt -notmatch '^\[CTX:') {
+        $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        $version = $PSVersionTable.PSVersion
+        $effectivePrompt = "[CTX: ps=$($version.Major).$($version.Minor), admin=$($isAdmin.ToString().ToLowerInvariant()), cwd=$(Get-Location)] $effectivePrompt"
+    }
+
+    $effectiveSystem = $System
+    if (-not $nativeJson -and $Command -and [string]::IsNullOrWhiteSpace($effectiveSystem)) {
+        $effectiveSystem = "Return only one PowerShell command or short PowerShell script. Do not add markdown fences or explanations."
+    }
+
+    $payload = @{
+        model = $Model
+        prompt = $effectivePrompt
+        stream = $false
+        options = @{ temperature = $Temperature }
+    }
+    if (-not $nativeJson -and -not [string]::IsNullOrWhiteSpace($effectiveSystem)) {
+        $payload["system"] = $effectiveSystem
+    }
+
+    try {
+        $json = $payload | ConvertTo-Json -Depth 10 -Compress
+        $utf8 = New-Object System.Text.UTF8Encoding($false)
+        $body = $utf8.GetBytes($json)
+        $restParams = @{
+            Uri = $Endpoint
+            Method = "Post"
+            Body = $body
+            ContentType = "application/json; charset=utf-8"
+            ErrorAction = "Stop"
+        }
+        $result = Invoke-RestMethod @restParams
+        if ($null -eq $result -or [string]::IsNullOrEmpty([string]$result.response)) {
+            throw "The Ollama response did not contain a response field."
+        }
+
+        $responseText = [string]$result.response
+        if ($nativeJson) {
+            $parsed = ConvertFrom-PsqJsonResponse -Text $responseText
+            if ($null -eq $parsed) {
+                Write-Warning "The model response was not valid psq JSON."
+                Write-Output $responseText
+            }
+            else {
+                $commandText = [string]$parsed.command
+                if ($Command) {
+                    $commandText = Remove-PsqMarkdownFences -Text $commandText
+                    $safety = Invoke-PsqSafetyCheck -CommandText $commandText -ModelRisk ([string]$parsed.risk)
+                    if ($safety.MissingWhatIf) {
+                        Write-Host "[ALERT] Destructive command detected and -WhatIf is missing." -ForegroundColor Red
+                    }
+                    Write-Host "Generated PowerShell:"
+                    Write-Output $commandText
+                    if ($Execute) { Invoke-PsqExecution -CommandText $commandText -Risk $safety.Risk }
+                }
+                else {
+                    Write-Output $parsed
+                }
+            }
         }
         else {
-            $commandText =$commandText -replace '(?im)^```(?:powershell|ps1)?[ \t]*$', ''
-            $commandText = $commandText -replace '(?im)^```[ \t]*$', ''
-            $commandText =$commandText.Trim()
+            $responseText = if ($Command) { Remove-PsqMarkdownFences -Text $responseText } else { $responseText }
+            Write-Output $responseText
+            if ($Command -and $Execute) {
+                $safety = Invoke-PsqSafetyCheck -CommandText $responseText -ModelRisk "SAFE"
+                if ($safety.MissingWhatIf) { Write-Host "[ALERT] Destructive command detected and -WhatIf is missing." -ForegroundColor Red }
+                Invoke-PsqExecution -CommandText $responseText -Risk $safety.Risk
+            }
         }
 
-        $check = Invoke-PsqSafetyCheck -CommandText$commandText -ReportedRisk "SAFE"
-        if ($check.MissingWhatIf) {
-            Write-Host "`n[ALERT] Modifying command without -WhatIf detected!" -ForegroundColor Red
-        }
-
-        Write-Host "Generated PowerShell:"
-        Write-Output $commandText
-
-        if ($Execute) {
-            Invoke-PsqExecution -CommandText $commandText -Risk $check.Risk -MissingWhatIf$check.MissingWhatIf
-        }
+        if ($Save) { Write-PsqHistory -PromptText $Prompt -ModelName $Model -ResponseText $responseText }
     }
-    else {
-        Write-Output $responseText
-    }
-
-    if ($Save) {$historyPath = Join-Path (Get-Location) "psq-history.log"
-        $timestamp = (Get-Date).ToString("o")
-        $entry = @(
-            "[$timestamp]"
-            "Prompt:"
-            $effectivePrompt
-            "Model: $Model"
-            "Response:"
-            $responseText
-            ""
-        ) -join [Environment]::NewLine
-
-        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-        [System.IO.File]::AppendAllText($historyPath, $entry + [Environment]::NewLine,$utf8NoBom)
-    }
-}
-catch {
-    $message =$_.Exception.Message
-    $statusCode =$null
-
-    if ($_.Exception.PSObject.Properties["Response"] -and $null -ne$_.Exception.Response) {
-        try {
-            $statusCode = [int]$_.Exception.Response.StatusCode
+    catch {
+        $message = $_.Exception.Message
+        $statusCode = $null
+        if ($_.Exception.PSObject.Properties["Response"] -and $null -ne $_.Exception.Response) {
+            try { $statusCode = [int]$_.Exception.Response.StatusCode } catch {}
         }
-        catch {
-            $statusCode =$null
+        if ($statusCode -eq 404 -or $message -match "model.+(not found|does not exist)|no such model") {
+            Write-Error "Ollama model '$Model' was not found. Run 'ollama pull $Model' or choose an installed model."
+        }
+        elseif ($statusCode -eq 0 -or $message -match "connection refused|actively refused|unable to connect|could not connect|No connection could be made") {
+            Write-Error "Could not connect to Ollama at '$Endpoint'. Start Ollama and verify the endpoint, then try again."
+        }
+        else {
+            Write-Error "Ollama request failed: $message"
         }
     }
-
-    if ($statusCode -eq 404 -or $message -match "model.+(not found\vert{}does not exist)" -or $message -match "no such model") {
-        Write-Error "Ollama model '$Model' was not found. Run 'ollama pull $Model' or choose an installed model."
-    }
-    elseif ($statusCode -eq 0 -or$message -match "connection refused|actively refused|unable to connect|could not connect|No connection could be made") {
-        Write-Error "Could not connect to Ollama at '$Endpoint'. Start Ollama and verify the endpoint, then try again."
-    }
-    else {
-        Write-Error "Ollama request failed: $message"
-    }
-
-    exit 1
 }
