@@ -50,14 +50,22 @@ function psq {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = `$true, Position = 0)]
+        [Alias("p")]
         [string]`$Prompt,
         [Parameter(Position = 1)]
+        [Alias("m")]
         [string]`$Model = "a-adnane/ps-helper-1.5b-q8",
+        [Alias("s")]
         [string]`$System = "",
+        [Alias("ep")]
         [string]`$Endpoint = "http://localhost:11434/api/generate",
+        [Alias("sv")]
         [switch]`$Save,
+        [Alias("t")]
         [double]`$Temperature = 0.1,
+        [Alias("c")]
         [switch]`$Command,
+        [Alias("e")]
         [switch]`$Execute
     )
 
@@ -73,6 +81,7 @@ function psq {
     }
     & (Join-Path `$psqHelperRoot "psq.ps1") @params
 }
+Set-Alias -Name sq -Value psq -Scope Global
 $endMarker
 "@
 

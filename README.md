@@ -74,6 +74,71 @@ psq "Find the five largest files in the current directory" -Command
 psq "Find the five largest files in the current directory" -Command -Execute
 ```
 
+The installer also creates the short `sq` alias. `-c` and `-e` are short forms of `-Command` and `-Execute`, so these two invocations are equivalent:
+
+```powershell
+sq "List running PowerShell processes" -c -e
+psq "List running PowerShell processes" -Command -Execute
+```
+
+The direct script syntax also supports the short switches:
+
+```powershell
+.\psq.ps1 "List running PowerShell processes" -c -e
+```
+
+Short aliases are available for the other parameters:
+
+| Parameter | Short alias |
+| --- | --- |
+| `Prompt` | `p` |
+| `Model` | `m` |
+| `System` | `s` |
+| `Endpoint` | `ep` |
+| `Save` | `sv` |
+| `Temperature` | `t` |
+
+Examples:
+
+```powershell
+psq "Explain hashtables" -m "a-adnane/ps-helper-1.5b-q8" -t 0.1
+sq "Write a short checklist" -m "qwen3" -s "Answer briefly."
+psq "Explain execution policies" -sv
+.\psq.ps1 "Hello" -ep "http://localhost:11434/api/generate" -t 0.1
+```
+
+More short-alias examples:
+
+```powershell
+# Direct script: prompt alias, command alias, and execute alias
+.\psq.ps1 -p "Display the current date and time" -c
+
+# psq function: prompt is positional, model and temperature use short aliases
+psq "Explain PowerShell splatting" -m "a-adnane/ps-helper-1.5b-q8" -t 0.2
+
+# sq alias: fallback text mode with a short system prompt
+sq "Summarize this repository" -m "qwen3" -s "Use three concise bullets."
+
+# Save a response
+sq "Explain PowerShell profiles" -sv
+
+# Custom endpoint and temperature
+sq "Say hello" -ep "http://localhost:11434/api/generate" -t 0.1
+
+# Equivalent short and full forms
+sq "List running PowerShell processes" -c -e
+sq "List running PowerShell processes" -Command -Execute
+```
+
+All aliases can be mixed with positional arguments. For example, `Prompt` is position 0 and `Model` is position 1, so the following are equivalent:
+
+```powershell
+psq "Explain hashtables" "a-adnane/ps-helper-1.5b-q8" -t 0.1
+psq -p "Explain hashtables" -m "a-adnane/ps-helper-1.5b-q8" -t 0.1
+```
+
+`-c` and `-e` remain aliases for `-Command` and `-Execute`.
+
 To check the installed PowerShell host version directly:
 
 ```powershell
@@ -204,6 +269,12 @@ Invoke-Pester -Path .\tests
 ```
 
 The suite mocks HTTP and console input and does not require Ollama or execute external commands.
+
+## Limitations & Safety Notes
+
+- **Small Model Behavior (1.5B):** Despite scoring **48/51 (0 critical)** on the unseen benchmark, a 1.5B quantized model can still occasionally misclassify a command's risk level, omit `-WhatIf`, or return a command for an out-of-scope query (such as math or Python requests).
+- **Never Rely Solely on the Model:** Always use a deterministic wrapper (like the `psq` RegEx safety net above) and review every command before execution.
+- **No Live System Discovery:** The model only sees the `[CTX: ...]` header—it cannot inspect installed software, exact service names, or disk contents on your machine.
 
 ## Privacy
 

@@ -166,6 +166,15 @@ Describe "profile installer" {
         $text = [IO.File]::ReadAllText($profile)
         $text | Should Match "# psq helper: psq alias"
         $text | Should Match '\$params = @\{'
+        $text | Should Match 'Set-Alias -Name sq -Value psq -Scope Global'
+        $text | Should Match 'Alias\("c"\)'
+        $text | Should Match 'Alias\("e"\)'
+        $text | Should Match 'Alias\("p"\)'
+        $text | Should Match 'Alias\("m"\)'
+        $text | Should Match 'Alias\("s"\)'
+        $text | Should Match 'Alias\("ep"\)'
+        $text | Should Match 'Alias\("sv"\)'
+        $text | Should Match 'Alias\("t"\)'
         $text | Should Not Match '`'
 
         & $installerPath -ProfilePath $profile
