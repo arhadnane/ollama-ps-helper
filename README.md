@@ -44,6 +44,103 @@ ollama pull a-adnane/ps-helper-1.5b-q8
 
 `-Execute` implies `-Command`. SAFE commands prompt `[Y/n]` and accept Enter, `y`, `yes`, `o`, or `O`. DESTRUCTIVE commands require the exact uppercase response `YES`.
 
+### Example
+
+Ask the aligned model to find the five largest files in the current directory:
+
+```powershell
+.\psq.ps1 -Prompt "Find the five largest files in the current directory" -Command
+```
+
+The native v2.4 response is parsed and the generated command is displayed. For example:
+
+```powershell
+Generated PowerShell:
+Get-ChildItem -File -Recurse -ErrorAction SilentlyContinue |
+    Sort-Object Length -Descending |
+    Select-Object -First 5 FullName, Length
+```
+
+To enable the opt-in execution prompt:
+
+```powershell
+.\psq.ps1 -Prompt "Find the five largest files in the current directory" -Command -Execute
+```
+
+The same example can be run through the installed `psq` profile alias:
+
+```powershell
+psq "Find the five largest files in the current directory" -Command
+psq "Find the five largest files in the current directory" -Command -Execute
+```
+
+To check the installed PowerShell host version directly:
+
+```powershell
+$PSVersionTable.PSVersion
+```
+
+You can also ask `psq` or the script to generate that command:
+
+```powershell
+psq "Display the installed PowerShell version" -Command
+.\psq.ps1 -Prompt "Display the installed PowerShell version" -Command
+```
+
+`psq` is the profile alias for `psq.ps1`; this project does not provide a `-Version` parameter. The project/repository version documented here is `v0.2.0`, while `$PSVersionTable.PSVersion` reports the installed PowerShell version.
+
+### More examples
+
+General knowledge or explanation:
+
+```powershell
+.\psq.ps1 -Prompt "Explain the difference between Where-Object and Select-Object"
+psq "Give me three examples of PowerShell splatting"
+```
+
+Use a concise system prompt for a fallback text-mode model:
+
+```powershell
+.\psq.ps1 -Prompt "Write a short release checklist" -Model "qwen3" -System "Answer briefly with numbered bullets."
+```
+
+Use command mode without executing:
+
+```powershell
+psq "Show the 10 largest files in C:\Users" -Command
+```
+
+Generate and opt in to execution:
+
+```powershell
+psq "List running PowerShell processes" -Command -Execute
+```
+
+Adjust sampling temperature:
+
+```powershell
+.\psq.ps1 -Prompt "Suggest PowerShell variable naming conventions" -Temperature 0.3
+```
+
+Save the prompt and response to `psq-history.log` in the current directory:
+
+```powershell
+.\psq.ps1 -Prompt "Explain PowerShell execution policies" -Save
+```
+
+Use a custom Ollama-compatible endpoint:
+
+```powershell
+.\psq.ps1 -Prompt "Hello" -Endpoint "http://localhost:11434/api/generate" -Temperature 0.1
+```
+
+Native JSON examples:
+
+```powershell
+psq "List stopped Windows services" -Command
+psq "Show the current PowerShell process" -Command
+```
+
 ## Native JSON and fallback modes
 
 Native JSON mode activates when `-Model` contains `ps-helper` (case-insensitive) and `-System` is empty. psq adds no `system` field, and prepends a context header unless the prompt already starts with `[CTX:`. The expected JSON keys are `command`, `explanation`, `risk`, `requires_admin`, and `ps_version`.
