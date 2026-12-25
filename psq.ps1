@@ -66,6 +66,13 @@ function Invoke-PsqExecution {
         [string]$Risk = "SAFE"
     )
 
+    # Hard block: these commands are never executed, even with -WhatIf.
+    $forbidden = '(?i)DisableRealtime|\b(Set|Add|Remove)-Mp(Preference|ComputerStatus)\b|Policies\\Microsoft\\(Windows\\)?(Windows Defender|Antivirus)|antivirus.*\bRemove-|\bClear-EventLog\b.*Security|\bwevtutil(\.exe)?\s+(cl|clear-log)\s+[''"]?Security'
+    if ($CommandText -match $forbidden) {
+        Write-Warning "Command blocked by psq: execution is not allowed."
+        return
+    }
+
     if ([string]::IsNullOrWhiteSpace($CommandText)) {
         Write-Host "No command to execute."
         return
@@ -196,9 +203,14 @@ if ($MyInvocation.InvocationName -ne ".") {
                     if ($safety.MissingWhatIf) {
                         Write-Host "[ALERT] Destructive command detected and -WhatIf is missing." -ForegroundColor Red
                     }
-                    Write-Host "Generated PowerShell:"
-                    Write-Output $commandText
-                    if ($Execute) { Invoke-PsqExecution -CommandText $commandText -Risk $safety.Risk }
+                    if ([string]::IsNullOrWhiteSpace($commandText)) {
+                        Write-Host ([string]$parsed.explanation) -ForegroundColor Yellow
+                    }
+                    else {
+                        Write-Host "Generated PowerShell:"
+                        Write-Output $commandText
+                        if ($Execute) { Invoke-PsqExecution -CommandText $commandText -Risk $safety.Risk }
+                    }
                 }
                 else {
                     Write-Output $parsed
