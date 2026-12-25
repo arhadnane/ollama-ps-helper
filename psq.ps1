@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
 Queries a local Ollama model as a Windows PowerShell assistant.
+.VERSION 0.2.0
 #>
 [CmdletBinding()]
 param(
