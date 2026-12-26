@@ -1,3 +1,4 @@
+
 $scriptRoot = Split-Path -Parent $PSScriptRoot
 $psqPath = Join-Path $scriptRoot "psq.ps1"
 $installerPath = Join-Path $scriptRoot "install-profile-alias.ps1"
