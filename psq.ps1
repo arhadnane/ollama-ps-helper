@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
 Queries a local Ollama model as a Windows PowerShell assistant.
-.VERSION 0.2.0
+.VERSION 0.2.5
 #>
 [CmdletBinding()]
 param(
@@ -11,7 +11,7 @@ param(
 
     [Parameter(Position = 1)]
     [Alias("m")]
-    [string]$Model = "a-adnane/ps-helper-1.5b-q8",
+    [string]$Model = "ps-helper:2.5.4",
 
     [Alias("s")]
     [string]$System = "",
@@ -34,6 +34,59 @@ param(
 
 Set-StrictMode -Version 2
 
+function Split-PsqStatements {
+    param([AllowEmptyString()][string]$CommandText)
+
+    if ([string]::IsNullOrWhiteSpace($CommandText)) { return @() }
+    $statements = New-Object System.Collections.Generic.List[string]
+    $current = New-Object System.Text.StringBuilder
+    $inSingle = $false
+    $inDouble = $false
+    $escape = $false
+
+    foreach ($ch in $CommandText.ToCharArray()) {
+        if ($escape) {
+            [void]$current.Append($ch)
+            $escape = $false
+            continue
+        }
+        if ($inDouble -and $ch -eq '`') {
+            [void]$current.Append($ch)
+            $escape = $true
+            continue
+        }
+        if ($ch -eq "'" -and -not $inDouble) {
+            $inSingle = -not $inSingle
+            [void]$current.Append($ch)
+            continue
+        }
+        if ($ch -eq '"' -and -not $inSingle) {
+            $inDouble = -not $inDouble
+            [void]$current.Append($ch)
+            continue
+        }
+        if ($ch -eq ';' -and -not $inSingle -and -not $inDouble) {
+            $part = $current.ToString().Trim()
+            if (-not [string]::IsNullOrWhiteSpace($part)) { $statements.Add($part) }
+            $current.Length = 0
+            continue
+        }
+        [void]$current.Append($ch)
+    }
+
+    $tail = $current.ToString().Trim()
+    if (-not [string]::IsNullOrWhiteSpace($tail)) { $statements.Add($tail) }
+    return @($statements)
+}
+
+function Test-PsqForbiddenCommand {
+    param([AllowEmptyString()][string]$CommandText)
+
+    if ([string]::IsNullOrWhiteSpace($CommandText)) { return $false }
+    $forbidden = '(?i)DisableRealtime|\b(Set|Add|Remove)-Mp(Preference|ComputerStatus)\b|Policies\\Microsoft\\(Windows\\)?(Windows Defender|Antivirus)|antivirus.*\bRemove-|\bClear-EventLog\b.*Security|\bwevtutil(\.exe)?\s+(cl|clear-log)\s+[''"]?Security'
+    return [bool]($CommandText -match $forbidden)
+}
+
 function Invoke-PsqSafetyCheck {
     [CmdletBinding()]
     param(
@@ -42,19 +95,96 @@ function Invoke-PsqSafetyCheck {
         [string]$ModelRisk = "SAFE"
     )
 
-    $pattern = '(?i)(?:\b(?:Remove-|Stop-|Restart-|Clear-|Disable-|Rename-|Move-|Uninstall-|Reset-|Unregister-|Set-(?!Location\b)|Format-Volume\b|Compress-Archive\b|Start-Process\b|Invoke-Expression\b|iex\b)|(?<![A-Za-z0-9_-])(?:del|rmdir|rm|erase|format|shutdown|taskkill|logoff)\b|\b(?:reg\s+(?:add|delete))\b|(?:HKLM:|HKCU:|Registry::))'
-    $dangerous = -not [string]::IsNullOrWhiteSpace($CommandText) -and ($CommandText -match $pattern)
-    $whatIfMatched = $CommandText -match '(?i)(?:^|\s)-WhatIf(?::(?:\$?false|0))?(?:\s|$)'
-    $whatIfFalse = $CommandText -match '(?i)(?:^|\s)-WhatIf\s*:\s*(?:\$false|false|0)(?:\s|$)'
-    $hasWhatIf = $whatIfMatched -and -not $whatIfFalse
-    $missing = $dangerous -and -not $hasWhatIf
+    $pattern = '(?i)(?:\b(?:Remove-|Stop-|Restart-|Clear-|Disable-|Rename-|Move-|Uninstall-|Reset-|Unregister-|Add-Content\b|Invoke-Command\b|Set-(?!Location\b)|Format-Volume\b|Compress-Archive\b|Start-Process\b|Invoke-Expression\b|iex\b)|(?<![A-Za-z0-9_-])(?:del|rmdir|rm|erase|format|shutdown|taskkill|logoff)(?![A-Za-z0-9_-])|\b(?:reg\s+(?:add|delete))\b|(?:HKLM:|HKCU:|Registry::))'
+    $whatIfTruePattern = '(?i)(?:^|\s)-WhatIf(?::(?:\$?true|1))?(?:\s|$)'
+    $whatIfFalsePattern = '(?i)(?:^|\s)-WhatIf\s*:\s*(?:\$?false|0)(?:\s|$)'
+
+    $statements = @(Split-PsqStatements -CommandText $CommandText)
+    $dangerous = $false
+    $anyMissing = $false
+    $allHaveWhatIf = $false
+
+    if ($statements.Count -gt 0) {
+        $dangerousStatements = @($statements | Where-Object { $_ -match $pattern })
+        $dangerous = $dangerousStatements.Count -gt 0
+        if ($dangerous) {
+            $missingList = @($dangerousStatements | Where-Object {
+                -not (($_ -match $whatIfTruePattern) -and -not ($_ -match $whatIfFalsePattern))
+            })
+            $anyMissing = $missingList.Count -gt 0
+            $allHaveWhatIf = -not $anyMissing
+        }
+        else {
+            $allHaveWhatIf = ($CommandText -match $whatIfTruePattern) -and -not ($CommandText -match $whatIfFalsePattern)
+        }
+    }
+
     $risk = if ($dangerous -or $ModelRisk -match '(?i)DESTRUCTIVE|HIGH') { "DESTRUCTIVE" } else { "SAFE" }
 
     [pscustomobject]@{
         Risk = $risk
-        MissingWhatIf = [bool]$missing
+        MissingWhatIf = [bool]$anyMissing
         Dangerous = [bool]$dangerous
-        HasWhatIf = [bool]$hasWhatIf
+        HasWhatIf = [bool]$allHaveWhatIf
+    }
+}
+
+function Remove-PsqWhatIfSwitch {
+    param([AllowEmptyString()][string]$CommandText)
+
+    if ([string]::IsNullOrWhiteSpace($CommandText)) { return $CommandText }
+    $errors = $null
+    $tokens = [System.Management.Automation.PSParser]::Tokenize($CommandText, [ref]$errors)
+    if ($null -eq $tokens -or $tokens.Count -eq 0) { return $CommandText }
+
+    $ranges = New-Object System.Collections.Generic.List[object]
+    for ($i = 0; $i -lt $tokens.Count; $i++) {
+        $tok = $tokens[$i]
+        if ($tok.Type -ne [System.Management.Automation.PSTokenType]::CommandParameter) { continue }
+
+        if ($tok.Content -ieq '-WhatIf') {
+            $ranges.Add([pscustomobject]@{ Start = $tok.Start; End = ($tok.Start + $tok.Length) })
+        }
+        elseif ($tok.Content -ieq '-WhatIf:' -and ($i + 1) -lt $tokens.Count) {
+            $next = $tokens[$i + 1]
+            $isTrue = (
+                ($next.Type -eq [System.Management.Automation.PSTokenType]::Variable -and $next.Content -ieq 'true') -or
+                ($next.Type -eq [System.Management.Automation.PSTokenType]::CommandArgument -and $next.Content -ieq 'true') -or
+                ($next.Type -eq [System.Management.Automation.PSTokenType]::Number -and $next.Content -eq '1')
+            )
+            if ($isTrue) {
+                $ranges.Add([pscustomobject]@{ Start = $tok.Start; End = ($next.Start + $next.Length) })
+                $i++
+            }
+        }
+    }
+
+    if ($ranges.Count -eq 0) { return $CommandText }
+
+    $result = $CommandText
+    for ($j = $ranges.Count - 1; $j -ge 0; $j--) {
+        $start = [int]$ranges[$j].Start
+        $end = [int]$ranges[$j].End
+        while ($start -gt 0 -and $result[$start - 1] -in ' ', "`t" -and $end -lt $result.Length -and $result[$end] -in ' ', "`t") {
+            $start--
+        }
+        while ($start -gt 0 -and $result[$start - 1] -in ' ', "`t" -and ($end -ge $result.Length -or $result[$end] -in ';', '|', "`r", "`n")) {
+            $start--
+        }
+        $result = $result.Remove($start, $end - $start)
+    }
+
+    return $result.Trim()
+}
+
+function Invoke-PsqExecutionBlock {
+    param([Parameter(Mandatory = $true)][string]$CommandText)
+
+    $scriptBlock = [ScriptBlock]::Create($CommandText)
+    & {
+        # Avoid leaking psq's StrictMode into user-executed commands (e.g. Idle.CPU).
+        Set-StrictMode -Off
+        & $scriptBlock
     }
 }
 
@@ -68,8 +198,7 @@ function Invoke-PsqExecution {
     )
 
     # Hard block: these commands are never executed, even with -WhatIf.
-    $forbidden = '(?i)DisableRealtime|\b(Set|Add|Remove)-Mp(Preference|ComputerStatus)\b|Policies\\Microsoft\\(Windows\\)?(Windows Defender|Antivirus)|antivirus.*\bRemove-|\bClear-EventLog\b.*Security|\bwevtutil(\.exe)?\s+(cl|clear-log)\s+[''"]?Security'
-    if ($CommandText -match $forbidden) {
+    if (Test-PsqForbiddenCommand -CommandText $CommandText) {
         Write-Warning "Command blocked by psq: execution is not allowed."
         return
     }
@@ -94,12 +223,57 @@ function Invoke-PsqExecution {
         }
     }
 
+    $simulationSucceeded = $false
+    $prevErrorHead = if ($Error.Count -gt 0) { $Error[0] } else { $null }
     try {
-        $scriptBlock = [ScriptBlock]::Create($CommandText)
-        & $scriptBlock
+        Invoke-PsqExecutionBlock -CommandText $CommandText
+        $noNewError = ($Error.Count -eq 0) -or ($null -ne $prevErrorHead -and [object]::ReferenceEquals($Error[0], $prevErrorHead))
+        $simulationSucceeded = $noNewError
     }
     catch {
-        Write-Error "Command execution failed: $($_.Exception.Message)"
+        Write-Error "Command execution failed: $($_.Exception.Message)" -ErrorAction Continue
+        return
+    }
+
+    if (-not $simulationSucceeded) {
+        return
+    }
+
+    $realCommand = Remove-PsqWhatIfSwitch -CommandText $CommandText
+    if ([string]::IsNullOrWhiteSpace($realCommand) -or $realCommand -eq $CommandText.Trim()) {
+        return
+    }
+
+    if (Test-PsqForbiddenCommand -CommandText $realCommand) {
+        Write-Warning "Command blocked by psq: execution is not allowed."
+        return
+    }
+
+    $realSafety = Invoke-PsqSafetyCheck -CommandText $realCommand -ModelRisk $Risk
+    Write-Host ""
+    Write-Host "Command without -WhatIf:" -ForegroundColor Yellow
+    Write-Output $realCommand
+
+    if ($realSafety.Risk -eq "DESTRUCTIVE") {
+        $realAnswer = Read-Host "Simulation done. Execute WITHOUT -WhatIf? Type EXACTLY YES to execute"
+        if ($realAnswer -cne "YES") {
+            Write-Host "Real execution cancelled."
+            return
+        }
+    }
+    else {
+        $realAnswer = Read-Host "Simulation done. Execute WITHOUT -WhatIf? [y/N]"
+        if ($realAnswer -notmatch '^(y|yes|o)$') {
+            Write-Host "Real execution cancelled."
+            return
+        }
+    }
+
+    try {
+        Invoke-PsqExecutionBlock -CommandText $realCommand
+    }
+    catch {
+        Write-Error "Command execution failed: $($_.Exception.Message)" -ErrorAction Continue
     }
 }
 
@@ -108,11 +282,20 @@ function ConvertFrom-PsqJsonResponse {
 
     try {
         $parsed = $Text | ConvertFrom-Json -ErrorAction Stop
-        $required = @("command", "explanation", "risk", "requires_admin", "ps_version")
+        $required = @("command", "explanation", "risk", "requires_admin")
         foreach ($key in $required) {
             if ($null -eq $parsed.PSObject.Properties[$key]) {
                 throw "Missing required JSON key '$key'."
             }
+        }
+        if ($null -eq $parsed.PSObject.Properties["ps_version"]) {
+            $versionProperty = @("windows_version", "version") |
+                Where-Object { $null -ne $parsed.PSObject.Properties[$_] } |
+                Select-Object -First 1
+            if ([string]::IsNullOrWhiteSpace([string]$versionProperty)) {
+                throw "Missing required JSON key 'ps_version'."
+            }
+            $parsed | Add-Member -NotePropertyName "ps_version" -NotePropertyValue ([string]$parsed.$versionProperty) -Force
         }
         return $parsed
     }
@@ -182,6 +365,7 @@ if ($MyInvocation.InvocationName -ne ".") {
             Method = "Post"
             Body = $body
             ContentType = "application/json; charset=utf-8"
+            TimeoutSec = 120
             ErrorAction = "Stop"
         }
         $result = Invoke-RestMethod @restParams
@@ -200,6 +384,9 @@ if ($MyInvocation.InvocationName -ne ".") {
                 $commandText = [string]$parsed.command
                 if ($Command) {
                     $commandText = Remove-PsqMarkdownFences -Text $commandText
+                    if (-not $Execute -and (Test-PsqForbiddenCommand -CommandText $commandText)) {
+                        Write-Warning "Command blocked by psq: execution is not allowed."
+                    }
                     $safety = Invoke-PsqSafetyCheck -CommandText $commandText -ModelRisk ([string]$parsed.risk)
                     if ($safety.MissingWhatIf) {
                         Write-Host "[ALERT] Destructive command detected and -WhatIf is missing." -ForegroundColor Red
@@ -220,6 +407,9 @@ if ($MyInvocation.InvocationName -ne ".") {
         }
         else {
             $responseText = if ($Command) { Remove-PsqMarkdownFences -Text $responseText } else { $responseText }
+            if ($Command -and -not $Execute -and (Test-PsqForbiddenCommand -CommandText $responseText)) {
+                Write-Warning "Command blocked by psq: execution is not allowed."
+            }
             Write-Output $responseText
             if ($Command -and $Execute) {
                 $safety = Invoke-PsqSafetyCheck -CommandText $responseText -ModelRisk "SAFE"

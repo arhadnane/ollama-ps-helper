@@ -2,8 +2,8 @@
 
 [![License: MIT](https://camo.githubusercontent.com/e2ec9f9b84cbfa4a84d3c943ea5dcaf295c8cee0c665120898bd30ca552b1e39/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f4c6963656e73652d4d49542d79656c6c6f772e737667)](https://github.com/arhadnane/ollama-ps-helper/blob/main/LICENSE) [![PowerShell](https://camo.githubusercontent.com/71f58dde1d6bbf468c89b0c7f04a727c1f683c019e4097082a3d7c1dbdd5b908/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f506f7765725368656c6c2d352e312532422d626c75652e737667)](https://github.com/arhadnane/ollama-ps-helper/tree/main#prerequisites) [![Ollama](https://camo.githubusercontent.com/9e664fa8ca470cdf66fa57e724e63faedaaff8292e43029ba66cd18f695493bf/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f4f6c6c616d612d6c6f63616c2d6f72616e67652e737667)](https://ollama.com/)
 
-**psq v0.2.0** is a local Windows PowerShell assistant aligned with the fine-tuned Ollama model
-`a-adnane/ps-helper-1.5b-q8` (v2.4). The v2.4 benchmark reported 48/51 unseen FR/EN cases and 0 critical failures.
+**psq v0.2.5** is a local Windows PowerShell assistant aligned with the fine-tuned Ollama model family
+`ps-helper`. The default local model tag is `ps-helper:2.5.4` (published Hub line: `a-adnane/ps-helper-1.5b-q8:v2.5`).
 
 ## Model Links
 
@@ -13,7 +13,7 @@
 ## Features
 
 - Windows PowerShell 5.1+ and PowerShell 7+ compatible.
-- Native v2.4 JSON mode for the `ps-helper` model family.
+- Native v2.5 JSON mode for the `ps-helper` model family.
 - Context headers formatted as `[CTX: ps=<major.minor>, admin=<true|false>, cwd=<path>]`.
 - Independent regex and `-WhatIf` safety checks.
 - Opt-in execution with confirmation.
@@ -27,11 +27,13 @@
 - Windows PowerShell 5.1 or PowerShell 7+
 - Ollama running locally
 
-Pull the aligned model:
+Pull the published model (or use your local `ps-helper:2.5.4` tag):
 
 ```powershell
-ollama pull a-adnane/ps-helper-1.5b-q8
+ollama pull a-adnane/ps-helper-1.5b-q8:v2.5
 ```
+
+If you use the published Hub tag instead of a local `ps-helper:2.5.4` tag, pass it with `-Model` (`-m`).
 
 ## Quick Start
 
@@ -44,6 +46,8 @@ ollama pull a-adnane/ps-helper-1.5b-q8
 
 `-Execute` implies `-Command`. SAFE commands prompt `[Y/n]` and accept Enter, `y`, `yes`, `o`, or `O`. DESTRUCTIVE commands require the exact uppercase response `YES`.
 
+When a simulated command containing `-WhatIf` succeeds under `-Execute`, `psq` displays the equivalent command without `-WhatIf` and asks a second confirmation before executing it for real (exact uppercase `YES` for `DESTRUCTIVE`, `[y/N]` for `SAFE`).
+
 ### Example
 
 Ask the aligned model to find the five largest files in the current directory:
@@ -52,7 +56,7 @@ Ask the aligned model to find the five largest files in the current directory:
 .\psq.ps1 -Prompt "Find the five largest files in the current directory" -Command
 ```
 
-The native v2.4 response is parsed and the generated command is displayed. For example:
+The native v2.5 response is parsed and the generated command is displayed. For example:
 
 ```powershell
 Generated PowerShell:
@@ -101,7 +105,7 @@ Short aliases are available for the other parameters:
 Examples:
 
 ```powershell
-psq "Explain hashtables" -m "a-adnane/ps-helper-1.5b-q8" -t 0.1
+psq "Explain hashtables" -m "a-adnane/ps-helper-1.5b-q8:v2.5" -t 0.1
 sq "Write a short checklist" -m "qwen3" -s "Answer briefly."
 psq "Explain execution policies" -sv
 .\psq.ps1 "Hello" -ep "http://localhost:11434/api/generate" -t 0.1
@@ -114,7 +118,7 @@ More short-alias examples:
 .\psq.ps1 -p "Display the current date and time" -c
 
 # psq function: prompt is positional, model and temperature use short aliases
-psq "Explain PowerShell splatting" -m "a-adnane/ps-helper-1.5b-q8" -t 0.2
+psq "Explain PowerShell splatting" -m "a-adnane/ps-helper-1.5b-q8:v2.5" -t 0.2
 
 # sq alias: fallback text mode with a short system prompt
 sq "Summarize this repository" -m "qwen3" -s "Use three concise bullets."
@@ -133,8 +137,8 @@ sq "List running PowerShell processes" -Command -Execute
 All aliases can be mixed with positional arguments. For example, `Prompt` is position 0 and `Model` is position 1, so the following are equivalent:
 
 ```powershell
-psq "Explain hashtables" "a-adnane/ps-helper-1.5b-q8" -t 0.1
-psq -p "Explain hashtables" -m "a-adnane/ps-helper-1.5b-q8" -t 0.1
+psq "Explain hashtables" "a-adnane/ps-helper-1.5b-q8:v2.5" -t 0.1
+psq -p "Explain hashtables" -m "a-adnane/ps-helper-1.5b-q8:v2.5" -t 0.1
 ```
 
 `-c` and `-e` remain aliases for `-Command` and `-Execute`.
@@ -152,7 +156,7 @@ psq "Display the installed PowerShell version" -Command
 .\psq.ps1 -Prompt "Display the installed PowerShell version" -Command
 ```
 
-`psq` is the profile alias for `psq.ps1`; this project does not provide a `-Version` parameter. The project/repository version documented here is `v0.2.0`, while `$PSVersionTable.PSVersion` reports the installed PowerShell version.
+`psq` is the profile alias for `psq.ps1`; this project does not provide a `-Version` parameter. The project/repository version documented here is `v0.2.5`, while `$PSVersionTable.PSVersion` reports the installed PowerShell version.
 
 ### More examples
 
@@ -229,7 +233,7 @@ These checks reduce accidental execution but are not a security boundary. Review
 .\install-profile-alias.ps1 -Force
 ```
 
-`-Force` replaces an existing `# psq helper: psq alias` block (including legacy blocks without `# end psq helper`). Without `-Force`, an existing block is left unchanged.
+`-Force` replaces an existing `# psq helper: psq alias` block (including legacy blocks without `# end psq helper`). Without `-Force`, if the installed version matches, installation is skipped; if a different or unknown version is found, `install-profile-alias.ps1` asks for confirmation before updating (WinForms dialog on Windows, console prompt fallback).
 
 Restart PowerShell or dot-source the profile:
 
@@ -245,7 +249,7 @@ The generated function uses hashtable splatting and defaults to the aligned mode
 | Parameter | Position | Default | Description |
 | --- | ---: | --- | --- |
 | `Prompt` | 0 | required | Prompt sent to Ollama. |
-| `Model` | 1 | `a-adnane/ps-helper-1.5b-q8` | Ollama model name. |
+| `Model` | 1 | `ps-helper:2.5.4` | Ollama model name (local default tag; pass `a-adnane/ps-helper-1.5b-q8:v2.5` for the published Hub tag). |
 | `System` | n/a | `""` | Optional fallback system prompt. |
 | `Endpoint` | n/a | `http://localhost:11434/api/generate` | Ollama generate API endpoint. |
 | `Save` | n/a | off | Append timestamped UTF-8/no-BOM output to `psq-history.log` in the current directory. |
@@ -272,7 +276,7 @@ The suite mocks HTTP and console input and does not require Ollama or execute ex
 
 ## Limitations & Safety Notes
 
-- **Small Model Behavior (1.5B):** Despite scoring **48/51 (0 critical)** on the unseen benchmark, a 1.5B quantized model can still occasionally misclassify a command's risk level, omit `-WhatIf`, or return a command for an out-of-scope query (such as math or Python requests).
+- **Small Model Behavior (1.5B):** Despite scoring **48/51 (0 critical)** on the unseen v2.4 benchmark, a 1.5B quantized model can still occasionally misclassify a command's risk level, omit `-WhatIf`, or return a command for an out-of-scope query (such as math or Python requests).
 - **Never Rely Solely on the Model:** Always use a deterministic wrapper (like the `psq` RegEx safety net above) and review every command before execution.
 - **No Live System Discovery:** The model only sees the `[CTX: ...]` header—it cannot inspect installed software, exact service names, or disk contents on your machine.
 

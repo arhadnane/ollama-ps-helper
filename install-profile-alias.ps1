@@ -106,7 +106,7 @@ function psq {
         [string]`$Prompt,
         [Parameter(Position = 1)]
         [Alias("m")]
-        [string]`$Model = "a-adnane/ps-helper-1.5b-q8",
+        [string]`$Model = "ps-helper:2.5.4",
         [Alias("s")]
         [string]`$System = "",
         [Alias("ep")]
@@ -138,7 +138,7 @@ $endMarker
 "@
 
 $utf8 = New-Object System.Text.UTF8Encoding($false)
-$separator = ""
-if ($existingProfile.Length -gt 0 -and -not $existingProfile.EndsWith("`n")) { $separator = [Environment]::NewLine }
-[System.IO.File]::WriteAllText($ProfilePath, $existingProfile.TrimEnd() + $separator + $block.TrimStart() + [Environment]::NewLine, $utf8)
+$trimmedProfile = $existingProfile.TrimEnd()
+$separator = if ($trimmedProfile.Length -gt 0) { [Environment]::NewLine } else { "" }
+[System.IO.File]::WriteAllText($ProfilePath, $trimmedProfile + $separator + $block.TrimStart() + [Environment]::NewLine, $utf8)
 Write-Host "Added 'psq' to '$ProfilePath'. Restart PowerShell or dot-source the profile to load it."

@@ -1,7 +1,7 @@
 $scriptRoot = Split-Path -Parent $PSScriptRoot
 $psqPath = Join-Path $scriptRoot "psq.ps1"
 $installerPath = Join-Path $scriptRoot "install-profile-alias.ps1"
-$testsPath = Join-Path $scriptRoot "tests\psq.Tests.ps1"
+$testsPath = Join-Path $scriptRoot "tests\psq-test.Tests.ps1"
 
 . $psqPath -Prompt "__psq_dot_source_test__"
 
@@ -165,7 +165,7 @@ Describe "profile installer" {
         & $installerPath -ProfilePath $profile
         $text = [IO.File]::ReadAllText($profile)
         $text | Should Match "# psq helper: psq alias"
-        $text | Should Match "# psq helper version: 0\.2\.0"
+        $text | Should Match "# psq helper version: 0\.2\.5"
         $text | Should Match '\$params = @\{'
         $text | Should Match 'Set-Alias -Name sq -Value psq -Scope Global'
         $text | Should Match 'Alias\("c"\)'
